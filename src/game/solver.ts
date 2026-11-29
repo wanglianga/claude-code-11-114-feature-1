@@ -1,6 +1,7 @@
 import type { LevelData, PushStep, SolveResult } from './types';
 import { DIR_VECTORS, addDir, posEqual, posToIdx, type Dir, type Pos } from './dirs';
 import { findWalkPath, reachableRegion } from './board';
+import { computeBoxSlide } from './engine';
 
 /**
  * 最少推动求解器。
@@ -31,6 +32,8 @@ interface SearchNode {
     playerTo: Pos;
     boxFrom: Pos;
     boxTo: Pos;
+    /** 箱子完整轨迹（含起点与停点），冰面滑行时为多格。 */
+    boxPath: Pos[];
   } | null;
 }
 
@@ -53,6 +56,9 @@ const scorePartial = (
 /**
  * 角部死锁（保守且可靠的剪枝）：箱子停在非目标格，且其水平方向与垂直方向
  * 各至少有一堵墙，则该箱永远无法再被推动，局面无解。不做任何可能误判的剪枝。
+ *
+ * 含冰面的关卡整体停用此剪枝：箱子可能借助滑行离开看似被墙夹住的位置，
+ * 静态墙角不再意味着永久卡死，保守起见宁可不剪枝也不能误杀有解局面。
  */
 const isCornerDeadlock = (
   box: Pos,
@@ -85,6 +91,8 @@ export const solveLevel = (level: LevelData, options: SolveOptions = {}): SolveR
   const budget = options.budget ?? DEFAULT_BUDGET;
   const { base, width, height, goals, player, boxes: initBoxes } = level;
   const goalSet = new Set(goals.map((g) => posToIdx(g, width)));
+  // 含冰面时停用角部死锁剪枝（见 isCornerDeadlock 说明），其余流程不变。
+  const hasIce = base.some((c) => c === 'ice');
   const boxIndexSet = (boxes: Pos[]): Set<number> =>
     new Set(boxes.map((b) => posToIdx(b, width)));
 
@@ -160,15 +168,25 @@ export const solveLevel = (level: LevelData, options: SolveOptions = {}): SolveR
         // 玩家站位：箱子反方向一格，必须在可达区域内（证明玩家能绕到箱后）。
         const stand: Pos = { x: box.x - v.x, y: box.y - v.y };
         if (!region.has(posToIdx(stand, width))) continue;
-        // 箱子落点：必须是可走格且没有其他箱子（不连推）。
+        // 箱后第一格：必须是可走格且没有其他箱子（不连推），才能起推。
         const beyond: Pos = addDir(box, dir);
         if (beyond.x < 0 || beyond.y < 0 || beyond.x >= width || beyond.y >= height) continue;
         const beyondIdx = posToIdx(beyond, width);
         if (base[beyondIdx] === 'wall' || occupied.has(beyondIdx)) continue;
-        if (isCornerDeadlock(beyond, base, width, height, goalSet)) continue;
+
+        // 与引擎同一套滑行规则：从箱子原位起算完整轨迹，动态阻挡按当前 boxes 逐格检查。
+        const boxPath = computeBoxSlide(
+          { base, width, height },
+          node.boxes,
+          box,
+          dir,
+        );
+        const slideTo = boxPath[boxPath.length - 1];
+        // 含冰关卡不做角部死锁剪枝；普通关卡对最终停点做保守剪枝。
+        if (!hasIce && isCornerDeadlock(slideTo, base, width, height, goalSet)) continue;
 
         const nextBoxes = node.boxes.map((b) => ({ ...b }));
-        nextBoxes[bi] = beyond;
+        nextBoxes[bi] = { ...slideTo };
         // 推动后玩家站到箱子原位，从该位置重新计算可达区域并归并。
         const nextRegion = reachableRegion(base, nextBoxes, width, height, box);
         if (nextRegion.size === 0) continue;
@@ -188,7 +206,8 @@ export const solveLevel = (level: LevelData, options: SolveOptions = {}): SolveR
             playerFrom: { ...node.player },
             playerTo: { ...box },
             boxFrom: { ...box },
-            boxTo: { ...beyond },
+            boxTo: { ...slideTo },
+            boxPath: boxPath.map((p) => ({ ...p })),
           },
         };
         visited.set(key, next);
@@ -295,6 +314,7 @@ const reconstruct = (
       playerTo: { ...e.playerTo },
       boxFrom: { ...e.boxFrom },
       boxTo: { ...e.boxTo },
+      boxPath: e.boxPath.map((p) => ({ ...p })),
     });
     // 推进到子状态。
     boxes = boxes.map((b, i) => (i === e.boxIndex ? { ...e.boxTo } : { ...b }));
@@ -324,7 +344,9 @@ const makeResult = (
 });
 
 export const makeFingerprint = (level: LevelData): string => {
-  const baseStr = level.base.map((c) => (c === 'wall' ? '#' : '.')).join('');
+  const baseStr = level.base
+    .map((c) => (c === 'wall' ? '#' : c === 'ice' ? 'I' : '.'))
+    .join('');
   const goalStr = level.goals
     .map((g) => posToIdx(g, level.width))
     .sort((a, b) => a - b)
@@ -379,7 +401,11 @@ const dirBetween = (from: Pos, to: Pos): Dir => {
   return 'up';
 };
 
-/** 校验计划与当前局面一致且可逐格执行（回放前的自检）。 */
+/**
+ * 校验计划与当前局面一致且可逐格执行（回放前的自检）。
+ * 冰面关卡下，箱落点由与引擎完全相同的 computeBoxSlide 重算，
+ * 防止把旧快照里的终点当作当前碰撞结果；任何一步对不上即拒绝整份计划。
+ */
 export const verifyPlan = (
   level: Pick<LevelData, 'base' | 'width' | 'height' | 'goals'>,
   initialBoxes: Pos[],
@@ -397,12 +423,31 @@ export const verifyPlan = (
     };
     if (!region.has(posToIdx(stand, level.width))) return false;
     if (!posEqual(player, step.playerFrom)) return false;
+
+    // 起推格必须可进入（非墙、无其他箱），否则该推动根本无法发生。
     const beyond = addDir(step.boxFrom, step.dir);
-    if (!posEqual(beyond, step.boxTo)) return false;
-    if (level.base[posToIdx(beyond, level.width)] === 'wall') return false;
+    if (isWallCell(level.base, beyond, level.width, level.height)) return false;
     if (boxes.some((b) => posEqual(b, beyond))) return false;
-    boxes = boxes.map((b, i) => (i === step.boxIndex ? beyond : b));
+
+    // 按当前动态局面重算滑行轨迹，必须与计划里记录的轨迹/停点逐格一致。
+    const path = computeBoxSlide(level, boxes, step.boxFrom, step.dir);
+    if (path.length !== step.boxPath.length) return false;
+    if (path.some((p, i) => !posEqual(p, step.boxPath[i]))) return false;
+    const slideTo = path[path.length - 1];
+    if (!posEqual(slideTo, step.boxTo)) return false;
+
+    boxes = boxes.map((b, i) => (i === step.boxIndex ? { ...slideTo } : b));
     player = { ...step.boxFrom };
   }
   return boxes.every((b) => level.goals.some((g) => posEqual(g, b)));
+};
+
+const isWallCell = (
+  base: LevelData['base'],
+  p: Pos,
+  width: number,
+  height: number,
+): boolean => {
+  if (p.x < 0 || p.y < 0 || p.x >= width || p.y >= height) return true;
+  return base[posToIdx(p, width)] === 'wall';
 };

@@ -320,3 +320,57 @@ input[type='number'] {
   font-size: 13px;
   z-index: 10;
 }
+
+.preview-line {
+  margin-top: 10px;
+  padding: 8px 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12.5px;
+  color: var(--text);
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  display: inline-block;
+}
+
+.swatch.ice {
+  background: #33506f;
+}
+
+.swatch.trail {
+  background: rgba(93, 180, 245, 0.55);
+}
+
+.swatch.stop {
+  background: transparent;
+  border: 2px solid var(--accent-2);
+  border-radius: 50%;
+}
+
+.swatch.block {
+  background: rgba(224, 108, 117, 0.65);
+}

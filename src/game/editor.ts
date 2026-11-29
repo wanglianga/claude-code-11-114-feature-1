@@ -6,6 +6,7 @@ export const createBoard = (width: number, height: number): EditorBoard => ({
   height,
   cells: Array.from({ length: width * height }, () => ({
     wall: false,
+    ice: false,
     goal: false,
     box: false,
     player: false,
@@ -25,13 +26,19 @@ export const applyTool = (board: EditorBoard, p: Pos, tool: EditorTool): EditorB
   switch (tool) {
     case 'wall':
       cur.wall = true;
-      // 墙格不允许叠加任何实体。
+      // 墙格不允许叠加任何实体或冰面。
+      cur.ice = false;
       cur.goal = false;
       cur.box = false;
       cur.player = false;
       break;
     case 'floor':
       cur.wall = false;
+      cur.ice = false;
+      break;
+    case 'ice':
+      if (cur.wall) return board;
+      cur.ice = !cur.ice;
       break;
     case 'goal':
       if (cur.wall) return board;
@@ -53,6 +60,7 @@ export const applyTool = (board: EditorBoard, p: Pos, tool: EditorTool): EditorB
     }
     case 'erase':
       cur.wall = false;
+      cur.ice = false;
       cur.goal = false;
       cur.box = false;
       cur.player = false;
@@ -131,7 +139,9 @@ export const boardToLevel = (
   now = Date.now(),
 ): LevelData => {
   const padded = padWalls(board);
-  const base: CellType[] = padded.cells.map((c) => (c.wall ? 'wall' : 'floor'));
+  const base: CellType[] = padded.cells.map((c) =>
+    c.wall ? 'wall' : c.ice ? 'ice' : 'floor',
+  );
   const goals: Pos[] = [];
   const boxes: Pos[] = [];
   let player: Pos = { x: 0, y: 0 };
@@ -159,6 +169,7 @@ export const levelToBoard = (level: LevelData): EditorBoard => {
   const board = createBoard(level.width, level.height);
   level.base.forEach((c, i) => {
     board.cells[i].wall = c === 'wall';
+    board.cells[i].ice = c === 'ice';
   });
   level.goals.forEach((g) => {
     board.cells[idx(g, level.width)].goal = true;
@@ -186,7 +197,9 @@ export const stripOuterWalls = (level: LevelData): EditorBoard => {
 
 /** 编辑盘中的预览分层（不补墙、不校验），供 Canvas 在编辑态渲染。 */
 export const editorBoardToPreview = (board: EditorBoard): LevelData => {
-  const base: CellType[] = board.cells.map((c) => (c.wall ? 'wall' : 'floor'));
+  const base: CellType[] = board.cells.map((c) =>
+    c.wall ? 'wall' : c.ice ? 'ice' : 'floor',
+  );
   const goals: Pos[] = [];
   const boxes: Pos[] = [];
   let player: Pos = { x: 0, y: 0 };
@@ -213,7 +226,9 @@ export const editorBoardToPreview = (board: EditorBoard): LevelData => {
 
 /**
  * 经典字符格式解析，便于内置样例与测试：
- * # 墙  空格 可走格  . 目标  $ 箱  * 箱在目标上  @ 玩家  + 玩家在目标上
+ * # 墙  空格 普通可走格  . 目标  $ 箱  * 箱在目标上  @ 玩家  + 玩家在目标上
+ * 冰面扩展（保持 ASCII）：
+ * I 冰面  % 冰面上的目标  E 冰面上的箱子（冰面与箱叠加；玩家在冰上仍记作 @）
  */
 export const parseAscii = (rows: string[]): EditorBoard => {
   const height = rows.length;
@@ -244,6 +259,17 @@ export const parseAscii = (rows: string[]): EditorBoard => {
           cell.player = true;
           cell.goal = true;
           break;
+        case 'I':
+          cell.ice = true;
+          break;
+        case '%':
+          cell.ice = true;
+          cell.goal = true;
+          break;
+        case 'E':
+          cell.ice = true;
+          cell.box = true;
+          break;
         case ' ':
           break;
         default:
@@ -261,11 +287,18 @@ export const levelToAscii = (level: LevelData): string[] => {
     for (let x = 0; x < level.width; x += 1) {
       const p = { x, y };
       const i = idx(p, level.width);
+      const onIce = level.base[i] === 'ice';
       const onGoal = level.goals.some((g) => posEqual(g, p));
       const onBox = level.boxes.some((b) => posEqual(b, p));
       const onPlayer = posEqual(level.player, p);
       if (level.base[i] === 'wall') {
         row += '#';
+      } else if (onIce && onBox) {
+        row += 'E';
+      } else if (onIce && onGoal) {
+        row += '%';
+      } else if (onIce) {
+        row += 'I';
       } else if (onPlayer && onGoal) {
         row += '+';
       } else if (onPlayer) {

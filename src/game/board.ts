@@ -12,6 +12,12 @@ export const isWall = (level: Pick<LevelData, 'base' | 'width' | 'height'>, p: P
   return level.base[posToIdx(p, level.width)] === 'wall';
 };
 
+/** 冰面格：非墙且 base 标记为 ice；出界与墙都不是冰。 */
+export const isIce = (level: Pick<LevelData, 'base' | 'width' | 'height'>, p: Pos): boolean => {
+  if (!inBounds(p, level.width, level.height)) return false;
+  return level.base[posToIdx(p, level.width)] === 'ice';
+};
+
 export const isGoal = (level: Pick<LevelData, 'goals'>, p: Pos): boolean =>
   level.goals.some((g) => posEqual(g, p));
 
@@ -131,11 +137,13 @@ export const findWalkPath = (
 };
 
 /**
- * 棋盘快照指纹：墙布局、尺寸、目标位置决定求解问题本身；
+ * 棋盘快照指纹：墙/冰面布局、尺寸、目标位置决定求解问题本身；
  * 玩家与箱子的当前位置决定起始状态。任一变化都会让旧提示失效。
  */
 export const boardFingerprint = (level: LevelData): string => {
-  const baseStr = level.base.map((c) => (c === 'wall' ? '#' : '.')).join('');
+  const baseStr = level.base
+    .map((c) => (c === 'wall' ? '#' : c === 'ice' ? 'I' : '.'))
+    .join('');
   const goalStr = [...level.goals]
     .map((g) => `${g.x},${g.y}`)
     .sort()

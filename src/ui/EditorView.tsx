@@ -22,6 +22,7 @@ interface EditorViewProps {
 const TOOLS: { key: EditorTool; label: string }[] = [
   { key: 'wall', label: '墙' },
   { key: 'floor', label: '可走格' },
+  { key: 'ice', label: '冰面' },
   { key: 'goal', label: '目标' },
   { key: 'box', label: '箱子' },
   { key: 'player', label: '玩家' },

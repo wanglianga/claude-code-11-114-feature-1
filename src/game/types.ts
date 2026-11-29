@@ -2,10 +2,13 @@ import type { Dir, Pos } from './dirs';
 
 /**
  * 棋盘分层模型：
- * - base：底层，每格是墙 wall 或可走格 floor；目标点挂在可走格之上（可与玩家/箱叠加）。
- * - 占用层：玩家一个，箱子若干；实体只允许落在可走格。
+ * - base：底层，每格是墙 wall、普通可走格 floor 或冰面 ice；目标点挂在可走格之上（可与玩家/箱叠加）。
+ * - 占用层：玩家一个，箱子若干；实体只允许落在可走格（floor/ice）。
+ *
+ * 冰面语义：玩家在冰上仍逐格走；箱子被推入冰面后沿推力方向自动滑行，
+ * 直到首格普通地停下，或在墙/边界/另一箱前一格停下；经过冰上目标不算到位停止。
  */
-export type CellType = 'wall' | 'floor';
+export type CellType = 'wall' | 'floor' | 'ice';
 
 export interface LevelData {
   id: string;
@@ -23,10 +26,12 @@ export interface LevelData {
 }
 
 /** 编辑器内部使用的逐格放置内容（互斥工具，提交时拆成分层数据）。 */
-export type EditorTool = 'wall' | 'floor' | 'goal' | 'box' | 'player' | 'erase';
+export type EditorTool = 'wall' | 'floor' | 'ice' | 'goal' | 'box' | 'player' | 'erase';
 
 export interface EditorCell {
   wall: boolean;
+  /** 非墙格是否为冰面；与 goal/box/player 可叠加，与 wall 互斥。 */
+  ice: boolean;
   goal: boolean;
   box: boolean;
   player: boolean;
@@ -47,9 +52,14 @@ export interface MoveRecord {
   boxIndex?: number;
   from: Pos;
   to: Pos;
-  /** 推箱时箱子的起点与落点。 */
+  /** 推箱时箱子的起点与落点（冰面滑行时落点可能远离起点）。 */
   boxFrom?: Pos;
   boxTo?: Pos;
+  /**
+   * 推箱时箱子经过的每一格（含起点 boxFrom 与终点 boxTo）。
+   * 普通推箱只有两格；冰面滑行含完整轨迹，供动画逐格演示与撤销整段恢复。
+   */
+  boxPath?: Pos[];
   /** 移动后是否处于通关态。 */
   wonAfter: boolean;
 }
@@ -72,7 +82,29 @@ export interface PushStep {
   playerTo: Pos;
   boxFrom: Pos;
   boxTo: Pos;
+  /** 箱子轨迹（含 boxFrom 与 boxTo）；冰面滑行时为多格，普通推箱为两格。 */
+  boxPath: Pos[];
 }
+
+/**
+ * 出手前预览：与实走共用同一份 planMove 计算，保证预览轨迹即真实结果。
+ * - ok=false 时给出 wall/blocked 原因，UI 仅做阻断闪烁，不产生移动记录；
+ * - ok=true 时列出玩家落点、箱子轨迹（含经过格与停点），动画只演这一已算动作。
+ */
+export type MovePreview =
+  | {
+      ok: true;
+      dir: Dir;
+      playerFrom: Pos;
+      playerTo: Pos;
+      pushed: boolean;
+      boxIndex?: number;
+      boxFrom?: Pos;
+      boxTo?: Pos;
+      /** 箱子经过格（含起点与停点）；未推箱为空数组。 */
+      boxPath: Pos[];
+    }
+  | { ok: false; dir: Dir; reason: 'wall' | 'blocked' };
 
 export type SolveStatus = 'solved' | 'budget' | 'unsolvable';
 
